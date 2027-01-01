@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>星紋の砦</title>
+<meta name="claude:search" content="道に沿って来る敵をタレットで倒すタワーディフェンス。敵が落とす素材で建造と強化を行い、スキルツリーと3レアリティのオーグメントで強くなる。暗い星図のような見た目。">
+<style>
+:root{color-scheme:dark;--bg:#151a2e;--ink:#e8e4d4;--gold:#e0b04a;--panel:#222a47}
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font-family:"Hiragino Mincho ProN","Yu Mincho",serif;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+.bar{position:fixed;left:0;right:0;display:flex;gap:6px;padding:6px 10px;flex-wrap:wrap;justify-content:center;align-items:center}
+#top{top:env(safe-area-inset-top,0px)}#bottom{bottom:env(safe-area-inset-bottom,0px)}
+#stat{width:100%;text-align:center;font-size:14px}
+button{font:inherit;font-size:14px;color:var(--ink);background:var(--panel);border:1px solid var(--gold);border-radius:4px;padding:8px 12px;cursor:pointer}
+button:disabled{opacity:.4}
+#info{width:100%;max-height:40vh;overflow:auto;text-align:center;font-size:13px;background:var(--panel);padding:6px}#info p{margin:4px 0;line-height:1.5}
+#aug{position:fixed;inset:0;overflow:auto;display:flex;flex-direction:column;justify-content:safe center;align-items:center;gap:12px;padding:64px 16px;background:#151a2eee}
+#aug button{width:min(340px,100%);padding:16px;border-width:3px;flex:none}#aug b{font-size:20px;display:block}
+#augs{position:fixed;left:6px;max-width:46vw;max-height:40vh;overflow:hidden;font-size:11px;line-height:1.6;background:#222a47cc;border-radius:4px;padding:4px 8px;pointer-events:none}
+#tree{position:fixed;right:6px;top:calc(env(safe-area-inset-top,0px) + 96px);max-width:46vw;font-size:11px;line-height:1.6;text-align:right;background:#222a47cc;border-radius:4px;padding:4px 8px;pointer-events:none}
+#home{position:fixed;inset:0;overflow:auto;display:flex;flex-direction:column;justify-content:safe center;align-items:center;gap:14px;padding:32px 16px;background:var(--bg);text-align:center}
+#home h1{font-size:40px;margin:0;color:var(--gold)}#home p{margin:0 0 12px;line-height:1.8}#home button{width:min(300px,100%);font-size:18px;padding:14px;flex:none}
+#hp{position:relative;width:min(320px,100%);height:18px;margin:0 20%;background:var(--panel);border:1px solid var(--ink);border-radius:4px;overflow:hidden;font-size:12px;line-height:16px;text-align:center}#hp i{position:absolute;left:0;top:0;bottom:0}#hp span{position:relative;text-shadow:0 0 3px #000,0 0 3px #000}
+[hidden]{display:none!important}
+</style></head><body>
+<canvas id="c"></canvas><div id="tree"></div><div id="augs"></div><div id="aug" hidden></div>
+<div id="home"><h1>星紋の砦</h1><p id="hs"></p><button id="cont">続きから</button><button id="play">出撃する</button><button id="ht"></button></div>
+<div class="bar" id="top"><div id="stat"></div><div id="hp"><i id="hpf"></i><span id="hpt"></span></div><button id="tb"></button><button id="sv">セーブして戻る</button><button id="go"></button><button id="sp">速度 ×1</button><button id="mu">音 オン</button></div>
+<div class="bar" id="bottom"><div id="info"></div><div id="acts" class="bar" style="position:static;padding:0"></div></div>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d');
+let W,H;function size(){W=innerWidth;H=innerHeight;const d=devicePixelRatio||1;cv.width=W*d;cv.height=H*d;g.setTransform(d,0,0,d,0,0)}
+addEventListener('resize',size);size();
+const NAMES={dmg:'ダメージ',rate:'攻撃速度',range:'射程',crit:'クリティカル率',splash:'爆発範囲',slow:'鈍足効果',multi:'同時攻撃数',life:'砦の耐久',regen:'ラウンド毎の修復',loot:'素材獲得',disc:'建造費割引',xp:'経験値'};
+const PCT=['dmg','rate','range','crit','slow','loot','disc','xp'];
+const desc=s=>Object.entries(s).map(([k,v])=>NAMES[k]+(v>0?' +':' ')+v+(PCT.includes(k)?'%':'')).join('、')||'ここから道が伸びる';
+
+const nodes=[{id:0,x:0,y:0,s:{},name:'始まりの星',size:14,l:[]}];
+function add(a,r,name,s,size,from){const n={id:nodes.length,x:Math.cos(a)*r,y:Math.sin(a)*r,s,name,size,l:[]};nodes.push(n);from.forEach(f=>{n.l.push(f.id);f.l.push(n.id)});return n}
+const ARMS=[
+['火力',{dmg:10},{crit:5},['徹甲弾',{dmg:30}],['狙撃眼',{crit:15,range:8}],'巨砲',{dmg:120,rate:-30}],
+['装填',{rate:10},{range:6},['早込め',{rate:25}],['高台',{range:18}],'嵐の弩',{rate:70,dmg:-20}],
+['砲術',{dmg:8},{splash:8},['榴弾',{splash:25}],['斉射',{multi:1,dmg:-10}],'超新星',{splash:60,dmg:30,rate:-25}],
+['氷結',{slow:5},{range:6},['霜柱',{slow:15}],['冷気の刃',{dmg:20,slow:8}],'永久凍土',{slow:30,range:15,dmg:-20}],
+['城塞',{life:3},{regen:1},['石垣',{life:10}],['修復班',{regen:3}],'不落の城',{life:40,regen:3,disc:-30}],
+['工匠',{loot:10},{disc:5},['回収網',{loot:30}],['匠の技',{disc:18}],'強欲の契約',{loot:90,life:-10}]];
+const forks=[];
+ARMS.forEach(([t,A,B,N1,N2,kn,ks],k)=>{const a=k*Math.PI/3-Math.PI/2,S=t+'の星';
+const n1=add(a,60,S,A,9,[nodes[0]]),n2=add(a,115,S,A,9,[n1]),n3=add(a-.22,168,S,A,9,[n2]),n4=add(a+.22,168,S,B,9,[n2]);
+const n5=add(a-.2,232,...N1,14,[n3]),n6=add(a+.2,232,...N2,14,[n4]),n7=add(a,290,S,A,9,[n5,n6]);
+add(a,360,'極意・'+kn,ks,19,[n7]);forks.push([n3,n4,a])});
+forks.forEach(([,n4,a],k)=>add(a+Math.PI/6,190,'旅人の星',{dmg:5,xp:5},9,[n4,forks[(k+1)%6][0]]));
+
+const RARE=[['シルバー','#b9c4d6',65],['ゴールド','#e0b04a',28],['プリズム','#d58cff',7]];
+const AUG=[
+[['研いだ矢尻',{dmg:25}],['油を差す',{rate:20}],['土嚢',{life:10}],['拾い上手',{loot:30}],['見張り台',{range:15}]],
+[['総攻撃',{dmg:45,rate:15}],['大火薬',{splash:35}],['凍てつく風',{slow:20}],['値切り交渉',{disc:20,loot:15}],['必中',{crit:25}]],
+[['双連装',{multi:1,dmg:20}],['神速装填',{rate:80,range:15}],['星の鍛冶',{dmg:150}],['黄金郷',{loot:120,disc:20}],['大城壁',{life:40,regen:8}]]];
+const TUR={arrow:{n:'弩砲',c:'#e0b04a',i:30,m:0,dmg:10,cd:.5,r:120,sp:0,sl:0},cannon:{n:'大砲',c:'#d9694f',i:55,m:0,dmg:24,cd:1.4,r:110,sp:42,sl:0},ice:{n:'氷晶塔',c:'#6fd0c0',i:40,m:1,dmg:5,cd:.9,r:105,sp:0,sl:35}};
+const PATH=[[60,-20],[60,150],[500,150],[500,340],[100,340],[100,540],[480,540],[480,740],[300,740],[300,820]];
+const SPOTS=[[140,80],[270,90],[420,90],[170,220],[330,220],[440,265],[210,275],[190,420],[360,420],[40,440],[180,480],[330,470],[200,620],[370,620],[540,640],[400,690]];
+
+const KEY='hoshimon-td-v1',fresh=()=>({lv:1,xp:0,pts:2,wave:1,on:[0],augs:[],iron:90,gem:1,tur:{}});
+let save=fresh();try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.tur)save=s}catch(e){}
+const MAXLV=20;
+if(save.lv>MAXLV){save.pts-=save.lv-MAXLV;save.lv=MAXLV;save.xp=0;if(save.pts<0){save.on=[0];save.pts=MAXLV+1}}
+for(const s in save.tur){const u=save.tur[s];while(u.lv>5){u.lv--;save.iron+=Math.round(({arrow:30,cannon:55,ice:40})[u.t]*(1+(u.lv-1)*.5));save.gem+=Math.ceil((u.lv-1)/4)}}
+const resetRun=()=>{const f=fresh();save.wave=f.wave;save.iron=f.iron;save.gem=f.gem;save.tur={};save.augs=[];delete save.offer;delete save.run};if(!save.run)resetRun();
+const store=()=>{try{localStorage.setItem(KEY,JSON.stringify(save))}catch(e){}};
+function stats(){const t={};for(const k in NAMES)t[k]=0;const plus=s=>{for(const k in s)t[k]+=s[k]};save.on.forEach(i=>plus(nodes[i].s));save.augs.forEach(([r,i])=>plus(AUG[r][i][1]));return t}
+let P=stats();const maxLife=()=>Math.max(5,20+P.life);
+let life=maxLife(),foes=[],fx=[],cd={},queue=0,spawnT=0,running=false,auto=0,speed=1,tree=false,home=true,quitAsk=0,snap=null,sel=null,node=null,msg='道の横の○をタップしてタレットを建てよう',msgT=6;
+let ac,noise,mute=false;const played={};
+try{mute=localStorage.getItem('hoshimon-mute')==='1'}catch(e){}
+if(save.run)life=save.run.life;
+function wake(){try{if(!ac){ac=new(window.AudioContext||window.webkitAudioContext)();noise=ac.createBuffer(1,ac.sampleRate*.4,ac.sampleRate);const d=noise.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}if(ac.state!=='running')ac.resume()}catch(e){}}
+// [波形, 開始周波数, 終了周波数, 長さ, 音量]
+const SND={arrow:['triangle',900,300,.07,.08],cannon:['noise',700,80,.25,.25],ice:['sine',1400,2200,.12,.05],kill:['square',420,90,.14,.08],click:['sine',660,880,.06,.12]};
+function snd(k){if(mute||!ac)return;const now=ac.currentTime;if(now-(played[k]||0)<.07)return;played[k]=now;const[w,a,b,len,vol]=SND[k],v=ac.createGain();v.gain.setValueAtTime(vol,now);v.gain.exponentialRampToValueAtTime(.001,now+len);v.connect(ac.destination);let s,f;
+if(w==='noise'){s=ac.createBufferSource();s.buffer=noise;const l=ac.createBiquadFilter();l.type='lowpass';f=l.frequency;s.connect(l);l.connect(v)}else{s=ac.createOscillator();s.type=w;f=s.frequency;s.connect(v)}
+f.setValueAtTime(a,now);f.exponentialRampToValueAtTime(b,now+len);s.start(now);s.stop(now+len)}
+addEventListener('pointerdown',()=>{wake();snd('click')},true);addEventListener('pointerup',wake,true);
+const muLabel=()=>$('mu').textContent=mute?'音 オフ':'音 オン';muLabel();
+$('mu').onclick=()=>{mute=!mute;muLabel();try{localStorage.setItem('hoshimon-mute',mute?'1':'0')}catch(e){}};
+const say=m=>{msg=m;msgT=2.5};
+const cost=(t,lv)=>{const k=Math.max(.3,1-P.disc/100);return[Math.round(TUR[t].i*(lv||1)*k),lv?Math.max(0,lv-1):TUR[t].m]};
+const pay=([i,m])=>save.iron>=i&&save.gem>=m;
+
+function offer(){const o=[];while(o.length<3){let q=Math.random()*100,r=0;while(q>=RARE[r][2])q-=RARE[r++][2];const i=Math.random()*AUG[r].length|0;if(!o.some(a=>a[0]==r&&a[1]==i))o.push([r,i])}return o}
+function start(){if(running||save.offer)return;running=true;queue=7+save.wave*2;spawnT=0;say('ラウンド'+save.wave+(save.wave%5?'':' 強敵出現'))}
+function spawn(){const w=save.wave,h=24*Math.pow(1.17,w-1),q=Math.random();
+const f=w%5==0&&queue==1?{r:24,h:h*16,v:34,i:50,m:4,x:8,dm:10,c:'#c9527a'}:q<.2&&w>2?{r:9,h:h*.6,v:95,i:4,m:0,x:1,dm:1,c:'#e8e4d4'}:q>.82&&w>2?{r:17,h:h*3,v:35,i:9,m:1,x:3,dm:3,c:'#8f7be0'}:{r:12,h,v:55,i:4,m:0,x:1,dm:1,c:'#d9694f'};
+Object.assign(f,{max:f.h,x0:f.x,x:PATH[0][0],y:PATH[0][1],seg:1,d:0,chill:0,sl:0});foes.push(f)}
+function hurt(f,d){if(f.dead)return;f.h-=d;if(f.h>0)return;f.dead=true;snd('kill');const i=Math.round(f.i*(1+P.loot/100));save.iron+=i;save.gem+=f.m;
+fx.push({x:f.x,y:f.y,t:.8,s:'+'+i+(f.m?' 晶'+f.m:'')});save.xp+=f.x0*(1+P.xp/100);let need;while(save.lv<MAXLV&&save.xp>=(need=6+save.lv*4)){save.xp-=need;save.lv++;save.pts++;say('レベル'+save.lv+' スキルポイント獲得')}if(save.lv>=MAXLV)save.xp=0;ui()}
+function goHome(){foes=[];fx=[];queue=0;running=false;resetRun();P=stats();life=maxLife();store();auto=0;quitAsk=0;home=true;tree=false;sel=node=null;ui()}
+function suspend(){save.run={foes,queue,spawnT,running,auto,life};foes=[];fx=[];queue=0;running=false;auto=0;quitAsk=0;home=true;sel=node=null;store();ui()}
+function resume(){const r=save.run;if(!r)return;({foes,queue,spawnT,running,auto,life}=r);fx=[];cd={};delete save.run;store();home=false;say('続きから再開');ui()}
+let newAsk=0,sellAsk=null;function newRun(){if(save.run&&!newAsk){newAsk=1;ui();setTimeout(()=>{newAsk=0;ui()},3000);return}newAsk=0;resetRun();P=stats();life=maxLife();foes=[];fx=[];queue=0;running=false;auto=0;store();home=false;msgT=0;ui()}
+function update(dt){
+if(!running){if(auto>0&&(auto-=dt)<=0)start();return}
+spawnT-=dt;if(queue&&spawnT<=0){spawn();queue--;spawnT=Math.max(.3,1-save.wave*.03)}
+for(const f of foes){f.chill-=dt;let m=f.v*(f.chill>0?1-f.sl:1)*dt;f.d+=m;
+while(m>0&&f.seg<PATH.length){const[tx,ty]=PATH[f.seg],d=Math.hypot(tx-f.x,ty-f.y);if(d<=m){f.x=tx;f.y=ty;f.seg++;m-=d}else{f.x+=(tx-f.x)/d*m;f.y+=(ty-f.y)/d*m;m=0}}
+if(f.seg>=PATH.length){f.dead=true;life-=f.dm;ui()}}
+for(const s in save.tur){const u=save.tur[s],T=TUR[u.t],[x,y]=SPOTS[s];cd[s]=(cd[s]||0)-dt;if(cd[s]>0)continue;
+const R=(T.r+8*(u.lv-1))*(1+P.range/100),list=foes.filter(f=>!f.dead&&Math.hypot(f.x-x,f.y-y)<R).sort((a,b)=>b.d-a.d).slice(0,1+P.multi);if(!list.length)continue;
+snd(u.t);cd[s]=T.cd/Math.max(.2,1+P.rate/100);
+for(const f of list){const d=T.dmg*(1+.7*(u.lv-1))*Math.max(.2,1+P.dmg/100)*(Math.random()<.05+P.crit/100?2:1),sp=T.sp?T.sp+P.splash:P.splash/2,sl=Math.min(.8,(T.sl+(T.sl?P.slow:P.slow/3))/100);
+fx.push({x,y,tx:f.x,ty:f.y,t:.1,c:T.c});const hit=sp?foes.filter(o=>Math.hypot(o.x-f.x,o.y-f.y)<sp+o.r):[f];
+if(sp)fx.push({x:f.x,y:f.y,r:sp,t:.15});for(const o of hit){if(sl){o.sl=sl;o.chill=1.5}hurt(o,o===f?d:d*.6)}}}
+foes=foes.filter(f=>!f.dead);
+if(life<=0){running=false;auto=0;foes=[];queue=0;save.wave=Math.max(1,save.wave-2);life=maxLife();say('砦が落ちた… 強化して再挑戦');store();goHome()}
+else if(!queue&&!foes.length){running=false;const done=save.wave++;save.iron+=10+done*2;life=Math.min(maxLife(),life+P.regen);auto=6;say('ラウンド'+done+' クリア');if(done%5==0&&done/5>save.augs.length)save.offer=offer();store();ui()}}
+
+const ABOUT={arrow:'素早く矢を放つ。単体に強く、安く建てられる。',cannon:'砲弾が爆発して周りの敵も巻き込む（巻き込みは威力60%）。群れに強いが連射は遅い。',ice:'当てた敵を1.5秒間遅くする。威力は低く、他のタレットの支援向き。'};
+function about(k,lv,next){const T=TUR[k],m=Math.max(.2,1+P.dmg/100),dm=l=>Math.round(T.dmg*(1+.7*(l-1))*m),rg=l=>Math.round((T.r+8*(l-1))*(1+P.range/100)),cd=T.cd/Math.max(.2,1+P.rate/100),sp=T.sp?T.sp+P.splash:P.splash/2,sl=Math.round(Math.min(80,T.sl+(T.sl?P.slow:P.slow/3)));
+const to=(f)=>next?' → '+f(lv+1):'';
+return`<p><b style="color:${T.c}">${T.n} Lv${lv}</b>　${ABOUT[k]}<br>威力 ${dm(lv)}${to(dm)}　射程 ${rg(lv)}${to(rg)}　攻撃間隔 ${cd.toFixed(2)}秒　毎秒ダメージ ${Math.round(dm(lv)/cd)}${to(l=>Math.round(dm(l)/cd))}<br>クリティカル ${Math.min(100,5+P.crit)}%（2倍）　同時攻撃 ${1+P.multi}体${sp?'　爆発範囲 '+Math.round(sp):''}${sl?'　鈍足 '+sl+'%':''}</p>`}
+function btn(box,html,fn,off){const b=document.createElement('button');b.innerHTML=html;b.disabled=!!off;b.onclick=fn;box.append(b);return b}
+const price=([i,m])=>'鉄'+i+(m?'・晶'+m:'');
+const can=n=>!save.on.includes(n.id)&&n.l.some(i=>save.on.includes(i));
+function apply(){const old=maxLife();P=stats();life=Math.max(1,Math.min(maxLife(),life+maxLife()-old));if(save.run)save.run.life=life;store();ui()}
+function ui(){$('stat').textContent=`ラウンド${save.wave}　鉄${save.iron}　晶${save.gem}　Lv${save.lv}${save.lv>=MAXLV?'（最大）':''}（残り${save.pts}pt）`;
+const hr=Math.max(0,life)/maxLife();$('hpf').style.width=hr*100+'%';$('hpf').style.background=hr>.5?'#3f8f6a':hr>.25?'#a87a24':'#b0453a';$('hpt').textContent=`砦の体力 ${Math.max(0,life)}/${maxLife()}`;
+$('tb').textContent=tree?'ホームに戻る':quitAsk?'記録せず終了する？':'終了する';
+$('sv').hidden=tree;$('cont').hidden=!save.run;$('cont').textContent=`続きから（ラウンド${save.wave}）`;$('play').textContent=newAsk?'セーブを消して出撃する？':save.run?'新しく出撃する':'出撃する';
+$('home').hidden=!home||tree;$('top').hidden=$('bottom').hidden=home&&!tree;$('augs').hidden=$('tree').hidden=home&&!tree;$('go').hidden=$('sp').hidden=tree;
+$('ht').textContent=`スキルツリー（残り${save.pts}pt）`;
+$('hs').innerHTML=`プレイヤーLv${save.lv}${save.lv>=MAXLV?'（最大）':''}<br>セーブせずに終了すると、ラウンド・タレット・素材・オーグメントはリセットされます`+(msgT>0&&home?'<br>'+msg:'');$('go').textContent=running?'戦闘中':'ラウンド開始';$('go').disabled=running;
+const sum={};save.on.forEach(i=>{for(const k in nodes[i].s)sum[k]=(sum[k]||0)+nodes[i].s[k]});
+$('augs').style.top=$('tree').style.top=$('top').offsetHeight+4+'px';
+$('augs').innerHTML='<b>オーグメント</b><br>'+(save.augs.map(([r,i])=>`<span style="color:${RARE[r][1]}">${AUG[r][i][0]}</span><br>${desc(AUG[r][i][1])}`).join('<br>')||'なし');
+$('tree').innerHTML='<b>スキルツリー効果</b><br>'+(Object.entries(sum).map(([k,v])=>desc({[k]:v})).join('<br>')||'なし');
+const a=$('acts');a.innerHTML='';let t='';
+if(tree){t=node?`<b>${node.name}</b><br>${desc(node.s)}`:'星を選んで解放。ドラッグで移動。';
+if(node&&can(node))btn(a,'解放する（1pt）',()=>{save.pts--;save.on.push(node.id);apply()},!save.pts);
+btn(a,'拡大',()=>cam.z=Math.min(2,cam.z*1.3));btn(a,'縮小',()=>cam.z=Math.max(.3,cam.z/1.3));btn(a,'振り直し',()=>{save.pts+=save.on.length-1;save.on=[0];apply()})}
+else if(sel!=null){const u=save.tur[sel];
+if(!u){t=Object.keys(TUR).map(k=>about(k,1)).join('');for(const k in TUR){const c=cost(k);btn(a,`${TUR[k].n}<br>${price(c)}`,()=>{save.iron-=c[0];save.gem-=c[1];save.tur[sel]={t:k,lv:1};store();ui()},!pay(c))}}
+else{const c=cost(u.t,u.lv);t=about(u.t,u.lv,u.lv<5);if(u.lv<5)btn(a,'強化 '+price(c),()=>{save.iron-=c[0];save.gem-=c[1];u.lv++;store();ui()},!pay(c));
+const back=Math.round(TUR[u.t].i*u.lv*.4);if(sellAsk===sel)t=`<p><b style="color:#ff9a8a">${TUR[u.t].n} Lv${u.lv}を解体しますか？</b><br>戻るのは鉄${back}だけで、元に戻せません。</p>`+t;
+btn(a,sellAsk===sel?'本当に解体する':'解体',()=>{if(sellAsk!==sel){sellAsk=sel;ui();return}sellAsk=null;save.iron+=back;delete save.tur[sel];store();ui()});
+if(sellAsk===sel)btn(a,'やめる',()=>{sellAsk=null;ui()})}}
+else{t='○をタップで建造、タレットをタップで強化';btn(a,'最初から',e=>{const b=e.target;if(!b.dataset.ok){b.dataset.ok=1;b.textContent='本当に消す？';return}save=fresh();P=stats();life=maxLife();foes=[];queue=0;running=false;auto=0;home=true;store();ui()})}
+$('info').innerHTML=t;
+const A=$('aug');A.hidden=!save.offer||home;A.innerHTML='';if(save.offer){A.innerHTML='<b>オーグメントを1つ選ぶ</b>';save.offer.forEach(([r,i])=>{const[n,s]=AUG[r][i],b=btn(A,`<span style="color:${RARE[r][1]}">${RARE[r][0]}</span><b>${n}</b>${desc(s)}`,()=>{save.augs.push([r,i]);delete save.offer;auto=6;apply()});b.style.borderColor=RARE[r][1]})}}
+$('tb').onclick=()=>{if(tree){tree=false;node=null;ui();return}if(!quitAsk){quitAsk=1;ui();setTimeout(()=>{quitAsk=0;ui()},3000);return}msgT=0;goHome()};
+$('go').onclick=()=>{start();ui()};
+$('play').onclick=newRun;$('cont').onclick=resume;$('sv').onclick=suspend;$('ht').onclick=()=>{tree=true;node=null;ui()};
+$('sp').onclick=()=>{speed=speed%3+1;$('sp').textContent='速度 ×'+speed};
+
+const cam={x:0,y:0,z:Math.max(.3,Math.min(W,H-260)/780)};
+const view=()=>{const top=Math.max(110,$('top').offsetHeight+8),bot=Math.max(130,$('bottom').offsetHeight),z=Math.min(W/600,(H-top-bot)/800);return{z,x:(W-600*z)/2,y:top}};
+let drag=null;
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,moved:0}};
+cv.onpointermove=e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x+=dx;drag.y+=dy;drag.moved+=Math.abs(dx)+Math.abs(dy);if(tree){cam.x+=dx;cam.y+=dy}};
+cv.onpointerup=e=>{if(drag&&drag.moved<10){if(tree){const x=(e.clientX-W/2-cam.x)/cam.z,y=(e.clientY-H/2-cam.y)/cam.z;node=nodes.find(n=>Math.hypot(n.x-x,n.y-y)<n.size+8)||null}
+else{const v=view(),x=(e.clientX-v.x)/v.z,y=(e.clientY-v.y)/v.z,i=SPOTS.findIndex(p=>Math.hypot(p[0]-x,p[1]-y)<30);sel=i<0?null:i;sellAsk=null}ui()}drag=null};
+
+function dot(x,y,r,c){g.fillStyle=c;g.beginPath();g.arc(x,y,r,0,7);g.fill()}
+function path(p,c,w){g.strokeStyle=c;g.lineWidth=w;g.lineJoin='round';g.beginPath();p.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.stroke()}
+function drawTree(){g.save();g.translate(W/2+cam.x,H/2+cam.y);g.scale(cam.z,cam.z);
+nodes.forEach(n=>n.l.forEach(i=>{if(i>n.id){const on=save.on.includes(n.id)&&save.on.includes(i),m=nodes[i];path([[n.x,n.y],[m.x,m.y]],on?'#e0b04a':'#3b466e',on?4:2)}}));
+nodes.forEach(n=>{const on=save.on.includes(n.id);if(n===node)dot(n.x,n.y,n.size+7,'#fff');dot(n.x,n.y,n.size,on?'#e0b04a':can(n)?'#e8e4d4':'#56628f');dot(n.x,n.y,n.size-3,on?'#fbe3a0':'#222a47')});
+g.fillStyle='#e8e4d4';g.font='18px serif';g.textAlign='center';ARMS.forEach((A,k)=>{const a=k*Math.PI/3-Math.PI/2;g.fillText(A[0],Math.cos(a)*405,Math.sin(a)*405+6)});g.restore()}
+function drawGame(){const v=view();g.save();g.translate(v.x,v.y);g.scale(v.z,v.z);g.beginPath();g.rect(0,0,600,800);g.clip();
+path(PATH,'#3b466e',44);path(PATH,'#2b345a',34);g.textAlign='center';
+SPOTS.forEach(([x,y],i)=>{const u=save.tur[i];if(sel===i){const t=u&&TUR[u.t];if(t)dot(x,y,(t.r+8*(u.lv-1))*(1+P.range/100),'#ffffff18');dot(x,y,27,'#fff')}
+dot(x,y,23,'#56628f');dot(x,y,20,'#222a47');if(u){dot(x,y,15,TUR[u.t].c);g.fillStyle='#151a2e';g.font='18px serif';g.fillText(u.lv,x,y+6)}});
+foes.forEach(f=>{dot(f.x,f.y,f.r,f.c);if(f.chill>0)dot(f.x,f.y,f.r,'#6fd0c066');g.fillStyle=f.c;g.fillRect(f.x-f.r,f.y-f.r-7,f.r*2*Math.max(0,f.h/f.max),3)});
+fx.forEach(e=>{if(e.c)path([[e.x,e.y],[e.tx,e.ty]],e.c,3);else if(e.r)dot(e.x,e.y,e.r,'#f08a3c44');else{g.fillStyle='#fbe3a0';g.font='16px serif';g.fillText(e.s,e.x,e.y-20)}});
+if(msgT>0){g.fillStyle='#e8e4d4';g.font='24px serif';g.fillText(msg,300,385)}g.restore()}
+let last=0;function loop(t){const dt=Math.min(.04,(t-last)/1000);last=t;
+if(!home&&!tree&&!save.offer){for(let i=0;i<speed;i++){update(dt);fx=fx.filter(e=>(e.t-=dt)>0)}msgT-=dt}
+g.clearRect(0,0,W,H);tree?drawTree():drawGame();requestAnimationFrame(loop)}
+ui();requestAnimationFrame(loop);
+</script></body></html>
